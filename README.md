@@ -208,7 +208,7 @@ Qualquer exceção em qualquer thread é capturada por `Application.relatarFalha
 
 ### Asserções (rodam com `java -ea`)
 
-A equipe tem 4 integrantes, então há no mínimo 4 asserções distintas (são 5):
+A equipe tem 4 integrantes, então há no mínimo 4 asserções distintas (são 6):
 
 | # | Local | O que garante |
 |---|---|---|
@@ -217,6 +217,7 @@ A equipe tem 4 integrantes, então há no mínimo 4 asserções distintas (são 
 | 3 | `TorreControle.verificarInvariantes()` | Uma pista nunca está ao mesmo tempo livre e em uso. |
 | 4 | `TorreControle.verificarInvariantes()` | Cada avião aparece em no máximo um lugar (uma fila **ou** uma pista). |
 | 5 | `TorreControle.verificarInvariantes()` | Quem está na pista tem status coerente (`POUSANDO` ou `DECOLANDO`) com a operação autorizada. |
+| 6 | `TorreControle.exigirTravaAdquirida()` | Quem mexe em filas e pistas está com a trava da torre (`trava.isHeldByCurrentThread()`). Chamada em `solicitar()`, `liberarInterno()`, `conceder()`, `cancelarSolicitacao()`, `obterEstado()` e no laço da torre. |
 
 `verificarInvariantes()` é chamado depois de toda mudança de estado (ao conceder e ao liberar uma pista), sempre com a trava adquirida. As linhas relevantes estão marcadas no código com `[ASSERCAO n]` e `[CONTROLE-CONCORRENCIA]`.
 
@@ -224,22 +225,21 @@ A equipe tem 4 integrantes, então há no mínimo 4 asserções distintas (são 
 
 ## 6. Como desativar o controle e provocar as exceções
 
-O ponto que sustenta a exclusão mútua das pistas é a retirada da pista concedida da lista de livres:
+Cada controle de concorrência tem uma asserção que dispara quando ele é desligado. Rode sempre com `java -ea` (o Maven já faz isso). Em todos os casos a simulação para e a tela mostra a **thread** que falhou e o **motivo**.
 
-**`src/main/java/com/airport/simulator/service/TorreControle.java`, linha 242**
+Arquivo: `src/main/java/com/airport/simulator/service/TorreControle.java`
 
-```java
-pistasLivres.removeFirst();   // [CONTROLE-CONCORRENCIA] comentar esta linha desativa o controle
-```
+| Controle desativado | Linhas a comentar | Asserção que dispara | Mensagem (exemplo real) |
+|---|---|---|---|
+| Trava em `solicitar()` | 163 (`trava.lock()`) **e** 172 (`trava.unlock()`) | [ASSERCAO 6] | `Condição de corrida: solicitar() foi executado pela thread LA 8016 sem a trava da torre` |
+| Trava em `liberarPista()` | 92 **e** 96 | [ASSERCAO 6] | `Condição de corrida: liberarInterno() foi executado pela thread 2Z 5455 sem a trava da torre` |
+| Trava no laço da torre | 139 **e** 151 | [ASSERCAO 6] | `Condição de corrida: o laço da torre foi executado pela thread torre sem a trava da torre` |
+| Trava em `obterEstado()` (painel) | 106 **e** 121 | [ASSERCAO 6] | `Condição de corrida: obterEstado() foi executado pela thread painel sem a trava da torre` |
+| Retirada da pista concedida da lista de livres | 247 (`pistasLivres.removeFirst()`) | [ASSERCAO 2] | `Contagem de pistas inconsistente: 2 livre(s) + 1 em uso, mas o aeroporto tem 2` |
 
-**Experimento:** comente essa linha (`// pistasLivres.removeFirst();`) e rode a configuração C1. A pista concedida continua constando como "livre", então a torre a concede de novo enquanto ela está ocupada. O resultado depende de como a JVM foi iniciada:
+> **Atenção:** para as travas, comente o `lock()` **e** o `unlock()` correspondente. Se comentar só o `lock()`, o `unlock()` lança `IllegalMonitorStateException` no `finally` e esconde a asserção.
 
-| Execução | Exceção | Mensagem (exemplo real) |
-|---|---|---|
-| `java -ea` (asserções ligadas) | `AssertionError` ([ASSERCAO 2], linha 302) logo na 1ª autorização | `Contagem de pistas inconsistente: 2 livre(s) + 1 em uso, mas o aeroporto tem 2` |
-| `java` (sem `-ea`) | `ColisaoException` (`Pista.ocupar()`, linha 30) quando a pista é concedida de novo | `Pista Pista 1 já está ocupada por 2Z 6593` |
-
-Nos dois casos a simulação para e a tela mostra a thread que falhou e o motivo.
+Sem `-ea`, a única proteção que sobra é a `ColisaoException` de `Pista.ocupar()` (linha 30 de `Pista.java`), que dispara quando a mesma pista é concedida duas vezes (por exemplo, com a linha 247 comentada): `Pista Pista 1 já está ocupada por 2Z 6593`.
 
 ---
 

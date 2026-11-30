@@ -105,6 +105,7 @@ public class TorreControle implements Runnable {
     public EstadoTorre obterEstado() {
         trava.lock();
         try {
+            exigirTravaAdquirida("obterEstado()");
             List<String> pouso = filaPouso.stream().map(s -> s.aviao().getNumeroVoo()).toList();
             List<String> decolagem = filaDecolagem.stream().map(s -> s.aviao().getNumeroVoo()).toList();
 
@@ -137,6 +138,7 @@ public class TorreControle implements Runnable {
         registrarEvento("Torre de controle em operação com " + pistas.size() + " pista(s)");
         trava.lock();
         try {
+            exigirTravaAdquirida("o laço da torre");
             while (!Thread.currentThread().isInterrupted()) {
                 while (!podeConceder()) {
                     haTrabalho.await();
@@ -160,6 +162,7 @@ public class TorreControle implements Runnable {
 
         trava.lock();
         try {
+            exigirTravaAdquirida("solicitar()");
             validarSolicitacao(aviao, tipo);
             filaDe(tipo).addLast(solicitacao);
             registrarEvento(aviao.getNumeroVoo() + " solicitou " + descricao(tipo)
@@ -208,6 +211,7 @@ public class TorreControle implements Runnable {
     private void cancelarSolicitacao(Solicitacao solicitacao) {
         trava.lock();
         try {
+            exigirTravaAdquirida("cancelarSolicitacao()");
             if (solicitacao.autorizacao().cancel(false)) {
                 filaDe(solicitacao.tipo()).remove(solicitacao);
                 registrarEvento(solicitacao.aviao().getNumeroVoo() + " cancelou o pedido de "
@@ -227,6 +231,7 @@ public class TorreControle implements Runnable {
     }
 
     private void conceder() {
+        exigirTravaAdquirida("conceder()");
         TipoSolicitacao tipo = escolherTipo();
         Solicitacao solicitacao = filaDe(tipo).pollFirst();
 
@@ -272,6 +277,7 @@ public class TorreControle implements Runnable {
     }
 
     private void liberarInterno(Pista pista, Aviao aviao) {
+        exigirTravaAdquirida("liberarInterno()");
         Solicitacao uso = pistasEmUso.get(pista);
         if (uso == null) {
             throw new EstadoInvalidoException("O voo " + aviao.getNumeroVoo() + " liberou a pista "
@@ -289,6 +295,18 @@ public class TorreControle implements Runnable {
 
         verificarInvariantes();
         haTrabalho.signalAll();
+    }
+
+    /**
+     * [ASSERCAO 6] Exige que a thread atual esteja com a trava da torre. É chamada no início de
+     * todo trecho que lê ou altera filas e pistas. Se alguém comentar {@code trava.lock()} (e o
+     * {@code trava.unlock()} correspondente), a thread passa a mexer no estado compartilhado sem
+     * exclusão mútua, e esta asserção dispara indicando onde e por qual thread.
+     */
+    private void exigirTravaAdquirida(String operacao) {
+        assert trava.isHeldByCurrentThread()
+                : "Condição de corrida: " + operacao + " foi executado pela thread "
+                + Thread.currentThread().getName() + " sem a trava da torre";
     }
 
     /**
